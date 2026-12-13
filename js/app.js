@@ -60,7 +60,7 @@ const bookingCurrencies = {
 };
 const bookingServices = {
   India:["Speed Post", "India Post Parcel (surface)", "DTDC", "Delhivery", "Blue Dart", "Xpressbees"],
-  Japan:["Japan Post", "Yamato Transport"]
+  Japan:["Japan Post", "Yamato Transport", "Sagawa Express"]
 };
 
 function localBookingDate(now = new Date()){
@@ -1048,7 +1048,7 @@ $("costOut").addEventListener("click", event => {
   const service = $("lgService");
   if(!Array.from(service.options).some(item => item.value === option.service)) service.add(new Option(option.service,option.service));
   service.value = option.service;
-  $("lgCurrency").value = "INR";
+  $("lgCurrency").value = option.currency || "INR";
   $("lgCost").value = String(option.cost);
   $("lgContents").value = parcel?.contents ?? $("contents").value;
   showTab("history"); $("shipmentEntry").open = true;
@@ -1059,11 +1059,14 @@ function renderCosts(){
   estimateOptions = [];
   const out = $("costOut"); if(!out) return;
   const f = activeSender(), chosen = recipients();
+  const japan = norm(f.country) === "japan";
+  showEstimateInputs(japan);
   if(!activeSenderId || !chosen.length){
     out.innerHTML = '<p class="empty">Pick a From address and tick at least one recipient above to compare courier costs.</p>'; return;
   }
+  if(japan) return renderJapanCosts(out, f, chosen);
   if(norm(f.country || "India") !== "india"){
-    out.innerHTML = '<p class="empty">Estimates cover parcels booked in India — your From address is in ' + esc(f.country) + '. Use the local post or courier calculator there.</p>'; return;
+    out.innerHTML = '<p class="empty">Estimates cover parcels booked in India and Japan — your From address is in ' + esc(f.country) + '. Use the local post or courier calculator there.</p>'; return;
   }
   const w = Math.max(0.5, parseFloat($("estWeight").value) || 1);
   const zones = chosen.map(zoneFor);
@@ -1090,4 +1093,54 @@ function renderCosts(){
   out.innerHTML = `<table class="log"><thead>${head}</thead><tbody>${body}</tbody></table>`;
 }
 $("estWeight").addEventListener("input", renderCosts);
+
+/* ---------- Japan domestic estimate (rates in js/japan-rates.js) ---------- */
+function showEstimateInputs(japan){
+  const jp = $("jpEstOpts"), hint = $("estHintIn");
+  if(jp) jp.hidden = !japan;
+  if(hint) hint.hidden = japan;
+}
+const yen = n => "¥" + Math.round(n).toLocaleString("en-US");
+function jpEstimateCell(q, destination, best){
+  if(!q) return '<td class="na">—</td>';
+  if(!q.fits) return `<td class="na">${esc(q.reason)}</td>`;
+  const index = estimateOptions.push({
+    key:senders.includes(destination) ? "sender:" + destination.id : destination.id,
+    service:q.logService, cost:q.price, currency:"JPY"
+  }) - 1;
+  const action = canWrite() ? `<br><button type="button" class="btn ghost small" data-estimate="${index}">Use ${yen(q.price)} estimate</button>` : "";
+  const size = q.size ? ` <span class="eta">${esc(String(q.size))}</span>` : "";
+  const note = q.note ? `<br><span class="eta">${esc(q.note)}</span>` : "";
+  return `<td class="${q.price === best ? "best" : ""}">${yen(q.price)}${size}${note}${action}</td>`;
+}
+const JP_ROWS = [["yupack","Japan Post ゆうパック"], ["yamato","Yamato 宅急便"], ["sagawa","Sagawa 飛脚宅配便"],
+  ["compact","Yamato 宅急便コンパクト"], ["yupacket","Japan Post ゆうパケット"],
+  ["letterPackLight","Japan Post レターパックライト"], ["letterPackPlus","Japan Post レターパックプラス"]];
+function renderJapanCosts(out, f, chosen){
+  const dims = ["estL","estW","estH"].map(id => parseFloat($(id)?.value));
+  const kg = parseFloat($("estWeight").value);
+  if(!jpPrefKanji(f.state)){
+    out.innerHTML = '<p class="empty">Add the prefecture to your From address to compare Japan courier prices.</p>'; return;
+  }
+  if(dims.some(x => !(x > 0)) || !(kg > 0)){
+    out.innerHTML = '<p class="empty">Enter the box size (length, width and height in cm) and the weight to compare Japan Post, Yamato and Sagawa.</p>'; return;
+  }
+  const dropOff = $("jpHandover")?.value === "dropoff";
+  const sum = dims.reduce((s,x) => s + x, 0);
+  const quotes = chosen.map(a => norm(a.country || "India") === "japan" ? jpQuotes({from:f.state, to:a.state, dims, kg, dropOff}) : null);
+  const best = quotes.map(qs => qs && qs.length ? Math.min(...qs.filter(q => q.fits).map(q => q.price)) : null);
+  const head = "<tr><th>Service</th>" + chosen.map((a,i) => {
+    const where = !quotes[i] ? "Outside Japan — not covered yet" : !quotes[i].length ? "Add the prefecture" : (jpPrefKanji(a.state) || "");
+    return `<th>${esc(a.label || a.name)}<br><span style="font-weight:400">${esc(where)}</span></th>`;
+  }).join("") + "</tr>";
+  const body = JP_ROWS.map(([id, label]) => {
+    const cells = quotes.map(qs => qs ? qs.find(q => q.id === id) : null);
+    if(!cells.some(Boolean)) return "";
+    return `<tr><td>${esc(label)}</td>` + cells.map((q,i) => jpEstimateCell(q, chosen[i], best[i])).join("") + "</tr>";
+  }).join("");
+  const how = dropOff ? "Prices include each carrier's drop-off discount (Japan Post ¥120, Yamato ¥100, Sagawa ¥100)."
+    : "Prices are for home pickup, which the carriers normally do at no extra charge. Taking it to a counter or store saves ¥100–120.";
+  out.innerHTML = `<p class="hint">Box ${sum} cm (L+W+H), ${kg} kg. ${how}</p><table class="log"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+}
+for(const id of ["estL","estW","estH","jpHandover"]) $(id)?.addEventListener(id === "jpHandover" ? "change" : "input", renderCosts);
 

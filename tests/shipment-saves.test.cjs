@@ -34,7 +34,7 @@ function openApp({sessionStorage = storage(), localStorage = storage(), online =
     Option:class { constructor(text,value){ this.text = text; this.value = value; } }
   });
   const run = code => vm.runInContext(code, env);
-  for(const file of ["config.js","countries.js","customs.js","address-book.js","app.js"]) run(readFileSync(join(__dirname,"../js",file),"utf8"));
+  for(const file of ["config.js","countries.js","customs.js","address-book.js","japan-rates.js","app.js"]) run(readFileSync(join(__dirname,"../js",file),"utf8"));
   run(`online = ${online}; role = "operator"; session = {user_id:"u"};
     addresses = [{id:"a",name:"Test recipient"}];`);
   element("lgTo").value = "a";
@@ -544,6 +544,27 @@ test("estimate selection opens the chosen recipient's editable INR shipment", as
   await app.element("addLog").onclick();
   assert.equal(app.run("shipments[0].cost"),1299);
   assert.equal(app.run("shipments[0].service"),"Speed Post EMS");
+});
+
+test("Japan sender compares Japan Post, Yamato and Sagawa in yen and fills a JPY shipment", async () => {
+  const app = await labelApp();
+  app.run(`closeShipmentEntry(); senders[0].state = "Saitama-ken"; activeSenderId = "j";
+    addresses[0].country = "Japan"; addresses[0].state = "Osaka-fu"; ui.a = {sel:true}; renderCosts()`);
+  assert.match(app.element("costOut").markup,/Enter the box size/);
+  assert.equal(app.element("jpEstOpts").hidden,false);
+  assert.equal(app.element("estHintIn").hidden,true);
+  app.element("estL").value = "40"; app.element("estW").value = "30"; app.element("estH").value = "25";
+  app.element("estWeight").value = "8"; app.element("jpHandover").value = "dropoff";
+  app.run("renderCosts()");
+  const table = app.element("costOut").markup;
+  assert.match(table,/Sagawa 飛脚宅配便/);
+  assert.match(table,/class="best">¥1,530/);
+  const sagawa = app.run('estimateOptions.findIndex(x => x.service === "Sagawa Express")');
+  assert.ok(sagawa >= 0);
+  app.element("costOut").click({target:{dataset:{estimate:String(sagawa)}}});
+  assert.equal(app.element("lgService").value,"Sagawa Express");
+  assert.equal(app.element("lgCurrency").value,"JPY");
+  assert.equal(app.element("lgCost").value,"1530");
 });
 
 test("History shows carrier results and recovers from unavailable tracking without changing the shipment", async t => {

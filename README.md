@@ -32,7 +32,18 @@ HTML file, no build step, backed by Supabase.
   international recipients. Zones are inferred from city/state/country; the
   cheapest option per recipient is highlighted. Estimates only — couriers bill
   volumetric weight (L×B×H ÷ 5000) when higher; rate tables live in `RATES` /
-  `EMS` in `index.html` for easy updating
+  `EMS` in `js/app.js` for easy updating
+- **Japan courier comparison** — when the From address is in Japan, enter the
+  box length, width and height (cm) and the weight, and choose home pickup or
+  taking it to a counter. Each recipient in Japan gets the published fare (yen,
+  tax incl.) for Japan Post ゆうパック, Yamato 宅急便 and Sagawa 飛脚宅配便,
+  plus 宅急便コンパクト, ゆうパケット and レターパック when the parcel fits.
+  Size class is the three-side total, moved up when the weight is over the
+  class limit (Yamato, Sagawa); drop-off applies the carrier's discount
+  (¥120 / ¥100 / ¥100). The cheapest is highlighted and "Use estimate" fills a
+  JPY shipment. Rate tables and their sources are in `js/japan-rates.js`
+  (`JP_RATES`, read 2026-12-13: Japan Post fares from 2026-10-01, Yamato cash
+  fares from 2025-10-01, Sagawa regional fare pages)
 - Magic-link email sign-in; access controlled by the shared
   `authentication_mode_user_roles` table — admin and operator can edit,
   viewer is read-only (browsing, selecting and printing still work), and
@@ -52,6 +63,8 @@ supabase/migrations/
   20260727130000_address_titles.sql
   20260727140000_sender_address_fields.sql
   20260905100000_international_addresses.sql   country column + free-form postal codes on tapal_addresses
+js/japan-rates.js         Japan Post / Yamato / Sagawa rate tables and the quote function
+tests/japan-rates.test.cjs  rate spot checks against the carriers' tables (node --test tests/*.test.cjs)
 Temp/                     local scratch — gitignored, never deployed
 ```
 
