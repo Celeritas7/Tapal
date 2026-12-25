@@ -9,13 +9,15 @@ const US_STATES = ["Alabama","Alaska","Arizona","Arkansas","California","Colorad
 const AU_STATES = ["New South Wales","Victoria","Queensland","Western Australia","South Australia","Tasmania","Australian Capital Territory","Northern Territory"];
 const AE_EMIRATES = ["Abu Dhabi","Dubai","Sharjah","Ajman","Umm Al Quwain","Ras Al Khaimah","Fujairah"];
 const J = (...xs) => xs.filter(Boolean).join(", ");
+/* "Chennai, Chennai": a district named like its town prints once. */
+const sameName = (a, b) => !!a && String(a).trim().toLowerCase() === String(b || "").trim().toLowerCase();
 const FORMATS = {
   "India": { dial:"+91",
     postal:{ label:"PIN code", numeric:true, max:6, re:/^\d{6}$/, eg:"560068", required:true, lookup:"in", hint:"6 digits — town, district and state fill in for you" },
     fields:["pin", {k:"l1",label:"Flat, house no., building, company, apartment"}, {k:"l2",label:"Area, street, sector, village"},
             {k:"l3",label:"Landmark (optional)",ph:"e.g. Near Kudlu Gate metro station"}, {k:"city",label:"Town / city"},
             {k:"district",label:"District"}, {k:"state",label:"State",options:STATES}],
-    lines:a => [a.l1, a.l2, a.l3, J(a.city, a.district), [a.state, a.pin].filter(Boolean).join(" - ")] },
+    lines:a => [a.l1, a.l2, a.l3, J(a.city, sameName(a.district, a.city) ? "" : a.district), [a.state, a.pin].filter(Boolean).join(" - ")] },
   "Japan": { dial:"+81",
     postal:{ label:"Postal code 〒", numeric:true, split:[3,4], re:/^\d{3}-\d{4}$/, eg:"272-0001", lookup:"jp", hint:"7 digits — prefecture, city and town fill in for you" },
     fields:["pin", {k:"state",label:"Prefecture",options:JP_PREFS.map(p => [p[0], p[0] + " · " + p[1]])},
@@ -98,7 +100,13 @@ function buildForm(p, country, v = {}){
   }
   h += fld("label", "Address title (optional)", inp("label", { ph: p === "s" ? "e.g. Tokyo flat · Madurai home" : "e.g. Meena — office" }), "Short name shown in your list");
   $(p + "Form").innerHTML = h;
-  $(id("country")).onchange = () => { const cur = readForm(p); cur.code = fmtOf(cur.country).dial || cur.code; buildForm(p, cur.country, cur); };
+  $(id("country")).onchange = () => {
+    const cur = readForm(p);
+    // Fields the old country didn't show (district, romaji…) keep what was typed earlier.
+    for(const k of Object.keys(cur)) if(!$(id(k)) && v[k]) cur[k] = v[k];
+    cur.code = fmtOf(cur.country).dial || cur.code;
+    buildForm(p, cur.country, cur);
+  };
 }
 function readForm(p){
   const g = k => { const e = $(p + "_" + k); return e ? e.value.trim() : ""; };
