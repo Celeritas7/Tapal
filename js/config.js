@@ -24,6 +24,15 @@ if(location.hash.includes("access_token=")){
   try{ localStorage.setItem(SKEY, JSON.stringify(session)); }catch(e){}
   history.replaceState(null, "", location.pathname + location.search);
 }
+/* A failed or expired link lands back here with an error in the hash instead. */
+let authLinkError = "";
+if(location.hash.includes("error=")){
+  const p = new URLSearchParams(location.hash.slice(1));
+  authLinkError = p.get("error_code") === "otp_expired"
+    ? "That sign-in link has expired or was already used. Send yourself a new one."
+    : "Sign-in didn't complete: " + (p.get("error_description") || p.get("error")) + ". Try again.";
+  history.replaceState(null, "", location.pathname + location.search);
+}
 
 const saveSession = s => { session = s;
   try{ s ? localStorage.setItem(SKEY, JSON.stringify(s)) : localStorage.removeItem(SKEY); }catch(e){} };
@@ -108,6 +117,20 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
   ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const say = m => { $("status").textContent = m; };
+/* Server and network failures arrive as raw JSON or "Failed to fetch"; show a
+   sentence instead. Messages the app throws itself pass through unchanged. */
+function friendlyError(e){
+  const msg = String(e?.message || e || "");
+  if(/failed to fetch|networkerror|load failed/i.test(msg)) return "Couldn't reach the server. Check your connection and try again.";
+  if(!e?.status) return msg;
+  console.error(e);
+  if(e.status === 401) return "Your sign-in has expired. Sign in again, then retry.";
+  if(e.status === 403) return "Your role can't make this change.";
+  if(e.status === 429) return "Too many attempts. Wait a minute and try again.";
+  let body; try{ body = JSON.parse(msg); }catch(_){}
+  if(body?.code === "23505") return "That record already exists.";
+  return "The server couldn't complete this (error " + e.status + "). Try again in a moment.";
+}
 
 let online = false;
 let senders = [], activeSenderId = null, addresses = [], shipments = [];

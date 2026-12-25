@@ -64,7 +64,7 @@ function buildSheets(cls, items){
   let out = "";
   for(let i=0; i<items.length; i+=per){
     const chunk = items.slice(i, i+per);
-    while(chunk.length < per) chunk.push('<div class="label"></div>');
+    while(chunk.length < per) chunk.push('<div class="label blank"></div>');
     out += `<div class="sheet ${cls}">${chunk.join("")}</div>`;
   }
   return out;

@@ -43,10 +43,21 @@ function showTab(name){
     const on = t.getAttribute("data-tab") === name;
     t.classList.toggle("on", on);
     t.setAttribute("aria-selected", on);
+    t.tabIndex = on ? 0 : -1;
   });
   const bar = document.querySelector(".bar");
   if(bar) bar.style.display = name === "labels" ? "" : "none";
 }
+/* Arrow keys move between tabs, as screen-reader users expect of a tab list. */
+$("tabs").addEventListener("keydown", e => {
+  if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key)) return;
+  const tabs = [...document.querySelectorAll("#tabs .tab")], n = tabs.length;
+  const at = tabs.indexOf(document.activeElement);
+  const next = tabs[e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (at + (e.key === "ArrowRight" ? 1 : -1) + n) % n];
+  e.preventDefault();
+  next.focus();
+  next.click();
+});
 $("tabs").addEventListener("click", e => {
   const t = e.target.closest("[data-tab]"); if(t){
     if(t.dataset.tab === "history" && $("missingCount").textContent){ $("missingOnly").checked = true; renderLog(); }
@@ -169,17 +180,39 @@ function setConn(state, text){
 }
 
 /* ---------- edit windows (overlay, so the page doesn't jump) ---------- */
-function openModal(id){ $(id).classList.add("open"); document.body.classList.add("locked"); }
+let modalOpener = null;
+function openModal(id){
+  if(!document.querySelector(".modal.open")) modalOpener = document.activeElement;
+  $(id).classList.add("open"); document.body.classList.add("locked");
+}
 function closeModal(id){
   $(id).classList.remove("open");
-  if(!document.querySelector(".modal.open")) document.body.classList.remove("locked");
+  if(!document.querySelector(".modal.open")){
+    document.body.classList.remove("locked");
+    modalOpener?.focus?.({preventScroll:true});
+    modalOpener = null;
+  }
 }
 function closeAddrModal(){ closeModal("addModal"); editingId = null; }
 function closeSenderModal(){ closeModal("senderModal"); editingSenderId = null; }
 document.addEventListener("keydown", e => {
-  if(e.key !== "Escape") return;
   const open = document.querySelector(".modal.open");
-  if(open) (open.id === "addModal" ? closeAddrModal : closeSenderModal)();
+  if(!open) return;
+  if(e.key === "Escape"){ (open.id === "addModal" ? closeAddrModal : closeSenderModal)(); return; }
+  // Enter in a text field saves, as in a form.
+  if(e.key === "Enter" && e.target.matches?.("input:not([type=checkbox]):not([type=radio])")){
+    e.preventDefault();
+    $(open.id === "addModal" ? "saveAddr" : "saveSender").click();
+    return;
+  }
+  // Keep Tab inside the window, so focus never reaches the page behind it.
+  if(e.key !== "Tab") return;
+  const items = [...open.querySelectorAll("button, input, select, textarea, a[href]")].filter(el => !el.disabled && el.offsetParent !== null);
+  if(!items.length) return;
+  const first = items[0], last = items[items.length - 1];
+  if(!open.contains(document.activeElement)){ e.preventDefault(); first.focus(); }
+  else if(e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
+  else if(!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
 });
 ["addModal","senderModal"].forEach(id => {
   /* click on the backdrop itself, not inside the box */
@@ -250,6 +283,7 @@ async function connect(){
     if(reachable){
       setConn("off", "Signed out");
       showApp(false);
+      if(authLinkError){ $("authStatus").textContent = authLinkError; authLinkError = ""; }
     }else{
       await showDeviceRecords();
     }
@@ -304,9 +338,7 @@ function applyRole(){
   const ro = !canWrite();
   ["showSender","saveSender","showAdd","saveAddr","addLog","importAddresses"].forEach(i => { $(i).disabled = ro; });
   $("acctRole").textContent = role || "—";
-  if(ro){
-    $("roleNote").textContent = "Read only — your role is viewer.";
-  }
+  $("roleNote").textContent = ro ? "Read only — your role is viewer. Pick any member's sender as From." : "";
 }
 
 $("sendLink").onclick = async () => {
@@ -318,7 +350,7 @@ $("sendLink").onclick = async () => {
     await authFetch("otp?redirect_to=" + encodeURIComponent(location.origin + location.pathname),
                     { email, create_user: true }, false);
     note("Link sent. Open the email on this device and tap the link.");
-  }catch(e){ note("Could not send: " + String(e.message || e).slice(0,120)); }
+  }catch(e){ note("Could not send the link. " + friendlyError(e)); }
 };
 
 $("googleLogin").onclick = () => {
@@ -358,7 +390,8 @@ async function loadShipmentHistory(){
 async function loadAll(fromServer = online){
   if(fromServer){
     const [s,a,l] = await Promise.all([
-      rest("tapal_senders?user_id=eq." + session.user_id + "&select=*&order=created_at"),
+      // Viewers can't save a sender of their own, so they pick from every member's.
+      rest("tapal_senders?" + (role === "viewer" ? "" : "user_id=eq." + session.user_id + "&") + "select=*&order=created_at"),
       loadBookRows(),
       loadShipmentHistory()
     ]);
@@ -500,8 +533,9 @@ $("closeAddr").onclick  = closeAddrModal;
 
 async function persistAddress(){
   const v = readForm("r");
-  if(!v.name){ say("Add a recipient name first."); return; }
-  const perr = postalError(v); if(perr){ say(perr); return; }
+  const note = (m, field) => { $("rNote").textContent = m; if(field) $(field)?.focus(); };
+  if(!v.name){ note("Add a recipient name first.", "r_name"); return; }
+  const perr = postalError(v); if(perr){ note(perr, "r_pin"); return; }
   const rec = toRec(v, addresses.find(a => a.id === editingId));
 
   if(online){
@@ -511,14 +545,14 @@ async function persistAddress(){
         ? await rest("tapal_addresses?id=eq." + editingId, { method:"PATCH", headers:RETURN, body:JSON.stringify(rec) })
         : await rest("tapal_addresses", { method:"POST", headers:RETURN, body:JSON.stringify(rec) });
       row = { ...out[0], addr: out[0].line };
-    }catch(e){ say("Save failed: " + e.message); return; }
+    }catch(e){ $("rNote").textContent = "Save failed. " + friendlyError(e); return; }
     if(!(row.id in ui)) ui[row.id] = { sel:false, copies:1 };
     addresses = editingId ? addresses.map(a => a.id===editingId?row:a) : [...addresses,row];
     addresses.sort((x,y) => (x.name||"").localeCompare(y.name||""));
   }else{
     const id = editingId || deviceId();
     try{ setBookRows(await saveDeviceAddress("addresses", {...rec, id, addr:rec.line}, !!editingId)); }
-    catch(e){ $("rNote").textContent = "Save failed: " + e.message; return; }
+    catch(e){ $("rNote").textContent = "Save failed. " + friendlyError(e); return; }
   }
   closeAddrModal();
   render(); fillLogPicker(); say("Saved.");
@@ -527,9 +561,9 @@ async function persistAddress(){
 async function persistSender(){
   const note = m => { $("senderStatus").textContent = m; };
   const v = readForm("s");
-  if(!v.name){ note("Add a sender name first."); return; }
+  if(!v.name){ note("Add a sender name first."); $("s_name").focus(); return; }
   /* Each country validates its own postal format (a sender's is optional even in India). */
-  if(v.pin){ const perr = postalError(v); if(perr){ note(perr); return; } }
+  if(v.pin){ const perr = postalError(v); if(perr){ note(perr); $("s_pin").focus(); return; } }
   const r0 = toRec(v, senders.find(s => s.id === editingSenderId));
   const rec = { address_romaji:r0.address_romaji, label:r0.label || "", name:r0.name, phone:r0.phone, addr:r0.line, city:r0.city, district:r0.district || "", state:r0.state || "", pin:r0.pin || "", country:r0.country };
   const id = editingSenderId;
@@ -547,11 +581,11 @@ async function persistSender(){
         activeSenderId = r.id;
       }
       note(id ? "Sender updated." : "Sender saved.");
-    }catch(e){ note("Save failed: " + e.message); return; }
+    }catch(e){ note("Save failed. " + friendlyError(e)); return; }
   }else{
     const row = {...rec, id:id || deviceId()};
     try{ senders = await saveDeviceAddress("senders", row, !!id); }
-    catch(e){ note("Save failed: " + e.message); return; }
+    catch(e){ note("Save failed. " + friendlyError(e)); return; }
     if(!id) activeSenderId = row.id;
     note("Saved on this device only — not synced. " + (location.protocol === "file:"
       ? "Opening the file directly blocks Supabase; serve it over http://localhost instead."
@@ -579,14 +613,14 @@ async function deleteSender(id){
   if(!confirm("Delete this sender?")) return;
   if(online){
     try{ await rest("tapal_senders?id=eq." + id, { method:"DELETE" }); }
-    catch(e){ note("Delete failed: " + e.message); return; }
+    catch(e){ note("Delete failed. " + friendlyError(e)); return; }
   }
   if(online) senders = senders.filter(s => s.id !== id);
   else{
     try{ senders = await saveDeviceRows("senders", rows => {
       if(rows.length <= 1) throw Error("Keep at least one sender.");
       return rows.filter(s => s.id !== id);
-    }); }catch(e){ say("Delete failed: " + e.message); return; }
+    }); }catch(e){ say("Delete failed. " + friendlyError(e)); return; }
   }
   delete sui[id];
   if(!senders.some(s => s.id === activeSenderId)) activeSenderId = senders[0] ? senders[0].id : null;
@@ -834,7 +868,7 @@ $("trackingLookup").onsubmit = async event => {
       const date = new Date(data.updated);
       output.textContent = [code,data.carrier,data.status.replace(/_/g," "),data.updated && Number.isFinite(date.getTime()) ? date.toLocaleString() : ""].filter(Boolean).join(" · ");
     }
-  }catch(error){ if(request === trackingRequest && session?.user_id === owner) output.textContent = error.message; }
+  }catch(error){ if(request === trackingRequest && session?.user_id === owner) output.textContent = friendlyError(error); }
 };
 $("missingOnly").onchange = renderLog;
 $("lgUntracked").onchange = () => { $("lgCn").disabled = $("lgUntracked").checked; };
@@ -881,7 +915,7 @@ $("logBody").addEventListener("click", async e => {
         await saveDeviceShipments(rows => rows.map(s => s.id === bookedId && s.status === "packed" ? {...s,...patch} : s));
       }
       renderLog();
-    }catch(err){ say("Booking update failed: " + err.message); }
+    }catch(err){ say("Booking update failed. " + friendlyError(err)); }
     finally{ button.disabled = false; }
     return;
   }
@@ -913,16 +947,16 @@ $("logBody").addEventListener("click", async e => {
         return rows.map(s => s.id === row.id ? {...s, consignment_no:value} : s);
       });
       renderLog();
-    }catch(err){ say("Tracking update failed: " + err.message); }
+    }catch(err){ say("Tracking update failed. " + friendlyError(err)); }
     finally{ controls.forEach(button => button.disabled = false); }
     return;
   }
   const id = e.target.getAttribute("data-dellog"); if(!id) return;
-  if(online) { try{ await rest("tapal_shipments?id=eq." + id, { method:"DELETE" }); }catch(e){ say("Delete failed: " + e.message); return; } }
+  if(online) { try{ await rest("tapal_shipments?id=eq." + id, { method:"DELETE" }); }catch(e){ say("Delete failed. " + friendlyError(e)); return; } }
   if(online) shipments = shipments.filter(s => s.id !== id);
   else{
     try{ await saveDeviceShipments(rows => rows.filter(s => s.id !== id)); }
-    catch(e){ say("Delete failed: " + e.message); return; }
+    catch(e){ say("Delete failed. " + friendlyError(e)); return; }
   }
   renderLog();
 });
@@ -979,7 +1013,7 @@ $("addLog").onclick = async () => {
     if(session?.user_id !== owner) return;
     if(e.status === 400 || e.status === 422) setPendingShipment(null);
     $("shipmentEntry").open = true;
-    say((pendingShipment ? "Save unconfirmed. Tap Retry save. " : "Shipment save failed. ") + e.message);
+    say((pendingShipment ? "Save unconfirmed. Tap Retry save. " : "Shipment save failed. ") + friendlyError(e));
   }finally{
     $("addLog").disabled = !canWrite();
     $("cancelShipment").disabled = false;

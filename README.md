@@ -197,6 +197,9 @@ Signed-in members can paste a consignment number in History to check its status 
 Phase 13 — **Cost estimate into the log** *(implemented)*
 Choose **Use ₹… estimate** for a service and recipient. History opens an editable shipment with the calculated central estimate rounded to the nearest ₹5, alongside the selected recipient and service. Confirm the actual postage paid before saving.
 
+Phase 14 — **Fixes and accessibility** *(implemented)*
+Viewers choose From among every member's saved senders, so they can print without an address of their own. Admins and operators still see only their own. Address and sender windows show problems beside Save and put the cursor on the field to fix. Tab stays inside an open window, Escape returns to the button that opened it, and Enter in a text field saves. An expired or failed sign-in link says so on the sign-in screen. Server and network failures read as plain sentences; the raw response goes to the browser console. Label stripes always print in post-office red and blue whatever the theme, and unused slots on a sheet print no stripe. An Indian district named like its town prints once, and switching country in a form keeps fields the other country didn't show. Tabs work as a keyboard tab list (arrow keys, Home, End). Checkboxes follow the theme colour, and buttons and checkboxes are larger on touch screens. `tests/browser/phase14-acceptance.cjs` checks these in Chromium.
+
 ## Layout
 
     index.html            markup only

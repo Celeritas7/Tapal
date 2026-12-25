@@ -32,7 +32,7 @@ async function changeArchive(id, archived){
     delete ui[id];
     render(); fillLogPicker();
     $("bookStatus").textContent = archived ? "Recipient archived." : "Recipient restored.";
-  }catch(error){ $("bookStatus").textContent = error.message; }
+  }catch(error){ $("bookStatus").textContent = friendlyError(error); }
 }
 $("archivedList").addEventListener("click", event => {
   const id = event.target.getAttribute("data-restore");
@@ -125,6 +125,6 @@ $("importAddresses").onchange = async event => {
       render(); fillLogPicker();
     }
     $("bookStatus").textContent = count + " imported. " + (incoming.length - fresh.length) + " duplicates skipped.";
-  }catch(error){ $("bookStatus").textContent = "Import failed. " + error.message; }
+  }catch(error){ $("bookStatus").textContent = "Import failed. " + friendlyError(error); }
   finally{ input.value = ""; input.disabled = !canWrite(); }
 };

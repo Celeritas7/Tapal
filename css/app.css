@@ -156,6 +156,8 @@
   .mx:hover{background:var(--wash);color:var(--ink)}
   .mbody{padding:18px;overflow:auto}
   .mfoot .btn{flex:none;white-space:nowrap}
+  /* Messages sit beside Save, so they stay in view however far the form scrolls. */
+  .mfoot .status{flex:1;min-width:0;margin:0;text-align:left;align-self:center}
   .mfoot{display:flex;gap:8px;justify-content:flex-end;padding:13px 18px;border-top:1px solid var(--rule);background:var(--wash);border-radius:0 0 8px 8px}
   body.locked{overflow:hidden}
   @media (max-width:600px){.modal{padding:0}.mbox{margin:0;min-height:100vh;max-height:100vh;border:0;border-radius:0}.mfoot{border-radius:0;position:sticky;bottom:0}}
@@ -163,3 +165,13 @@
 
 #appMain summary{cursor:pointer;font-weight:600;padding:10px 0}
 @media(max-width:600px){.tabs{width:100%;flex-wrap:wrap}.tabs .tab{flex:1;padding:10px 4px;letter-spacing:normal;text-transform:none}}
+
+  /* ---------- touch and form controls ---------- */
+  input[type=checkbox],input[type=radio]{accent-color:var(--post-red)}
+  @media (pointer:coarse){
+    input[type=checkbox],input[type=radio]{width:20px;height:20px}
+    .btn.small{min-height:40px;padding:8px 12px}
+    .tab{min-height:44px}
+    .mx{min-width:44px;min-height:44px}
+  }
+

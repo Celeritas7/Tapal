@@ -610,3 +610,53 @@ test("History shows carrier results and recovers from unavailable tracking witho
   assert.equal(calls,2);
   assert.equal(app.run("JSON.stringify(shipments)"),before);
 });
+
+test("viewers load every member's senders; writers load only their own", async () => {
+  for(const [who, expected] of [["viewer", false], ["operator", true]]){
+    const app = openApp();
+    const paths = [];
+    app.env.rest = async path => { paths.push(path); return []; };
+    app.run(`role = "${who}"; online = false;`); // the first load runs before online is set
+    await app.run("loadAll(true)");
+    const senderQuery = paths.find(p => p.startsWith("tapal_senders"));
+    assert.equal(senderQuery.includes("user_id=eq.u"), expected, who);
+  }
+});
+
+test("address form problems are reported inside the address window", async () => {
+  const app = openApp({online:false});
+  app.run('readForm = () => ({name:"",country:"India",pin:""}); closeAddrModal = () => {};');
+  await app.element("saveAddr").onclick();
+  assert.match(app.element("rNote").textContent,/recipient name/);
+  app.run('readForm = () => ({name:"Meena",country:"India",pin:"123"});');
+  await app.element("saveAddr").onclick();
+  assert.match(app.element("rNote").textContent,/PIN code should look like/);
+  assert.equal(app.element("status").textContent || "","");
+});
+
+test("server and network failures read as sentences; app messages pass through", () => {
+  const app = openApp();
+  const say = (message, status) => app.env.friendlyError(Object.assign(Error(message), status ? {status} : {}));
+  const quiet = app.env.console.error;
+  app.env.console.error = () => {};
+  try{
+    assert.match(say("TypeError: Failed to fetch"),/Couldn't reach the server/);
+    assert.match(say('{"code":"42501","message":"permission denied"}', 403),/role can't/);
+    assert.match(say('{"code":"23505","details":null}', 409),/already exists/);
+    assert.match(say('{"code":"PGRST204"}', 400),/error 400/);
+    assert.equal(say("Storage full"),"Storage full");
+  }finally{ app.env.console.error = quiet; }
+});
+
+test("a district named like its town prints once", () => {
+  const app = openApp();
+  const lines = a => app.env.addrLines({country:"India", addr:"12 Gandhi Street", pin:"600017", state:"Tamil Nadu", ...a});
+  assert.ok(lines({city:"Chennai", district:"chennai "}).includes("Chennai"));
+  assert.ok(lines({city:"Gurugram", district:"Gurgaon"}).includes("Gurugram, Gurgaon"));
+});
+
+test("unused label slots are marked blank so they print no stripe", async () => {
+  const app = await labelApp();
+  const html = app.env.buildSheets("four", ['<div class="label">A</div>']);
+  assert.equal((html.match(/label blank/g) || []).length, 3);
+});
