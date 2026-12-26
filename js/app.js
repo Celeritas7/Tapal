@@ -387,7 +387,7 @@ async function loadShipmentHistory(){
     if(page.length < limit) return rows;
   }
 }
-async function loadAll(fromServer = online){
+async function loadAll(fromServer = online, refresh = false){
   if(fromServer){
     const [s,a,l] = await Promise.all([
       // Viewers can't save a sender of their own, so they pick from every member's.
@@ -423,33 +423,116 @@ async function loadAll(fromServer = online){
   try{ activeSenderId = localStorage.getItem(AKEY) || activeSenderId; }catch(e){}
   if(!senders.some(x => x.id === activeSenderId)) activeSenderId = senders[0] ? senders[0].id : null;
   renderSenders(); render(); renderLog(); fillLogPicker(); renderCosts();
-  restorePrepared();
+  lastLoad = Date.now();
+  if(!refresh) restorePrepared();
+}
+
+/* ---------- pick up other members' changes when you come back to the tab ---------- */
+let lastLoad = 0, refreshing = false;
+const REFRESH_AFTER_MS = 30000;
+async function refreshOnReturn(){
+  if(document.visibilityState !== "visible" || !online || !session || refreshing) return;
+  if(Date.now() - lastLoad < REFRESH_AFTER_MS) return;
+  // Never reload under something half done: a form, a shipment entry or the print preview.
+  if(pendingShipment || $("shipmentEntry").open || document.querySelector(".modal.open") || document.body.classList.contains("preview")) return;
+  refreshing = true;
+  try{ if(await ensureSession()) await loadAll(true, true); }
+  catch(e){ console.warn("Refresh skipped:", e); }
+  finally{ refreshing = false; }
+}
+document.addEventListener("visibilitychange", refreshOnReturn);
+
+/* ---------- recently used first, and search ---------- */
+/* Latest shipment date for each recipient. Cloud rows link by address_id; device rows only
+   keep the recipient's name, so those match by name. */
+function lastSentMap(){
+  const last = new Map();
+  for(const row of shipments){
+    const when = row.booked_on || String(row.created_at || "").slice(0, 10);
+    if(!when) continue;
+    const key = row.address_id || "name:" + norm(row.recipient);
+    if(!(last.get(key) >= when)) last.set(key, when);
+  }
+  return last;
+}
+function lastSent(a, last){
+  const byId = last.get(a.id), byName = last.get("name:" + norm(a.name));
+  return byId && byName ? (byId > byName ? byId : byName) : byId || byName || "";
+}
+/* Recipients sent to before come first, newest first; the rest keep their A–Z order. */
+function byRecent(rows, last = lastSentMap()){
+  return rows.map((a, i) => [a, lastSent(a, last), i])
+    .sort((x, y) => (y[1] > x[1]) - (y[1] < x[1]) || x[2] - y[2]).map(x => x[0]);
+}
+/* Every word typed must appear somewhere in the address. */
+function addressMatches(a, query){
+  const words = norm(query).split(/\s+/).filter(Boolean);
+  if(!words.length) return true;
+  const text = norm([a.label, a.name, a.addr || a.line, a.city, a.district, a.state, a.pin, a.phone, a.country, a.address_romaji].filter(Boolean).join(" "));
+  return words.every(w => text.includes(w));
+}
+const shortDate = iso => new Date(iso + "T00:00:00").toLocaleDateString("en-GB", {day:"numeric", month:"short", year:"numeric"});
+
+/* ---------- copy an address as plain text ---------- */
+function addressText(a){
+  return addrLines(a, {name:true, phone:true, country:true}).join("\n");
+}
+async function copyText(text){
+  try{ await navigator.clipboard.writeText(text); return true; }
+  catch(_){
+    const area = document.createElement("textarea");
+    area.value = text; area.setAttribute("readonly", ""); area.style.position = "fixed"; area.style.opacity = "0";
+    document.body.append(area); area.select();
+    let ok = false; try{ ok = document.execCommand("copy"); }catch(_){}
+    area.remove();
+    return ok;
+  }
+}
+async function copyAddress(button, a){
+  if(!a) return;
+  const ok = await copyText(addressText(a));
+  button.textContent = ok ? "Copied" : "Couldn't copy";
+  setTimeout(() => { button.textContent = "Copy"; }, 1500);
 }
 
 /* ---------- senders (From blocks) ---------- */
-function bookEntries(rows, own){
+function bookEntries(rows, own, last){
   if(!rows.length) return '<p class="empty">No addresses saved yet.</p>';
-  return rows.map(a => `<div class="entry"><div class="body"><div class="who">${esc(a.label || a.name)}</div>
-    <div class="addr">${esc(addrLines(a, {name:!!a.label, phone:true}).join("\n"))}</div></div>
-    ${canWrite() ? `<div class="acts"><button class="btn ghost small" data-${own?"sedit":"edit"}="${esc(a.id)}">Edit</button>
-    ${!own || rows.length > 1 ? `<button class="btn danger small" data-${own?"sdel":"del"}="${esc(a.id)}">${own ? "Delete" : "Archive"}</button>` : ""}</div>` : ""}</div>`).join("");
+  return rows.map(a => {
+    const sent = last && lastSent(a, last);
+    return `<div class="entry"><div class="body"><div class="who">${esc(a.label || a.name)}</div>
+    <div class="addr">${esc(addrLines(a, {name:!!a.label, phone:true}).join("\n"))}</div>
+    ${sent ? `<div class="meta">Last sent ${esc(shortDate(sent))}</div>` : ""}</div>
+    <div class="acts"><button class="btn ghost small" data-copy="${esc(a.id)}" aria-label="Copy ${esc(a.label || a.name)}'s address">Copy</button>
+    ${canWrite() ? `<button class="btn ghost small" data-${own?"sedit":"edit"}="${esc(a.id)}">Edit</button>
+    ${!own || rows.length > 1 ? `<button class="btn danger small" data-${own?"sdel":"del"}="${esc(a.id)}">${own ? "Delete" : "Archive"}</button>` : ""}` : ""}</div></div>`;
+  }).join("");
 }
 function renderHome(){
   const from = $("homeFrom");
   from.replaceChildren(...senders.map(s => new Option(s.label || s.name, s.id)));
   if(!senders.length) from.add(new Option("Add a sender in Address book", ""));
   from.value = activeSenderId || "";
-  const choices = [...addresses, ...senders.filter(s => s.id !== activeSenderId)];
+  const choices = [...byRecent(addresses), ...senders.filter(s => s.id !== activeSenderId)];
   addresses.forEach(a => { if(!ui[a.id]) ui[a.id] = {sel:false,copies:1,fragile:false}; });
   const selected = recipients();
   updateCustoms(activeSender(), selected);
   $("toSummary").textContent = "To · " + (selected.length === 1 ? selected[0].label || selected[0].name : selected.length ? selected.length + " recipients" : "Choose recipients");
-  $("homeTo").innerHTML = choices.map(a => `<label class="opt"><input type="checkbox" data-own="${senders.includes(a)}" value="${esc(a.id)}" ${(senders.includes(a)?sui:ui)[a.id]?.sel?"checked":""}>${esc(a.label || a.name)} · ${esc(a.country || "India")}</label>`).join("") || "Add a destination in Address book.";
+  /* A search box appears once the list is long; ticked recipients always stay visible. */
+  const search = $("toSearch"), query = choices.length >= TO_SEARCH_FROM ? search.value : "";
+  search.hidden = choices.length < TO_SEARCH_FROM;
+  $("homeTo").innerHTML = choices.map(a => {
+    const sel = (senders.includes(a)?sui:ui)[a.id]?.sel;
+    return `<label class="opt"${!sel && !addressMatches(a, query) ? " hidden" : ""}><input type="checkbox" data-own="${senders.includes(a)}" value="${esc(a.id)}" ${sel?"checked":""}>${esc(a.label || a.name)} · ${esc(a.country || "India")}</label>`;
+  }).join("") || "Add a destination in Address book.";
+  /* With several recipients, each can have its own contents line. */
+  const several = selected.length > 1;
   $("recipientOptions").innerHTML = selected.map(a => {
     const own = senders.includes(a), state = (own?sui:ui)[a.id];
     return `<div class="row" data-id="${esc(a.id)}" data-own="${own}"><strong>${esc(a.label || a.name)}</strong>
       <label>Copies <input class="copies" type="number" min="1" max="20" value="${state.copies || 1}"></label>
-      <label><input type="checkbox" ${state.fragile?"checked":""}> Fragile</label></div>`;
+      <label><input type="checkbox" ${state.fragile?"checked":""}> Fragile</label>
+      ${several ? `<label class="rcontents">Contents <input class="rcontents" type="text" value="${esc(state.contents || "")}" placeholder="Same as contents line"></label>` : ""}</div>`;
   }).join("");
   invalidateChangedLabel();
   renderCosts();
@@ -473,10 +556,22 @@ $("homeTo").onchange = e => {
 $("recipientOptions").onchange = e => {
   const t = e.target, row = t.closest("[data-id]");
   const state = (row.dataset.own === "true" ? sui : ui)[row.dataset.id];
+  if(t.classList.contains("rcontents")) return;
   if(t.type === "checkbox") state.fragile = t.checked;
   else { state.copies = Math.max(1,Math.min(20,parseInt(t.value,10)||1)); t.value = state.copies; }
 };
+$("recipientOptions").addEventListener("input", e => {
+  const t = e.target;
+  if(!t.classList.contains("rcontents")) return;
+  const row = t.closest("[data-id]");
+  (row.dataset.own === "true" ? sui : ui)[row.dataset.id].contents = t.value;
+  invalidateChangedLabel();
+});
+const TO_SEARCH_FROM = 8;
+$("toSearch").addEventListener("input", renderHome);
 $("senderList").addEventListener("click", async e => {
+  const cp = e.target.getAttribute("data-copy");
+  if(cp){ copyAddress(e.target, senders.find(s => s.id === cp)); return; }
   const ed = e.target.getAttribute("data-sedit");
   if(ed){ startSenderEdit(ed); return; }
   const dl = e.target.getAttribute("data-sdel");
@@ -507,11 +602,18 @@ function recipients(){
 
 /* ---------- address book ---------- */
 function render(){
-  $("list").innerHTML = bookEntries(addresses,false);
+  const last = lastSentMap(), query = $("bookSearch").value;
+  const rows = byRecent(addresses, last).filter(a => addressMatches(a, query));
+  $("list").innerHTML = rows.length || !addresses.length ? bookEntries(rows, false, last)
+    : `<p class="empty">No recipients match “${esc(query.trim())}”.</p>`;
+  $("bookSearch").hidden = !addresses.length;
   renderArchived();
   renderHome();
 }
+$("bookSearch").addEventListener("input", render);
 $("list").addEventListener("click", async e => {
+  const cp = e.target.getAttribute("data-copy");
+  if(cp){ copyAddress(e.target, addresses.find(a => a.id === cp)); return; }
   const ed = e.target.getAttribute("data-edit"); if(ed){ startEdit(ed); return; }
   const dl = e.target.getAttribute("data-del");
   if(dl){
@@ -670,8 +772,12 @@ function restorePrepared(){
   if(!remaining.length){ storePrepared(); updateRecordAction(); return; }
   activeSenderId = draft.sender;
   for(const state of [...Object.values(ui), ...Object.values(sui)]) state.sel = false;
-  for(const parcel of remaining) available.get(parcel.key).sel = true;
   $("contents").value = remaining[0].contents;
+  for(const parcel of remaining){
+    const state = available.get(parcel.key);
+    state.sel = true;
+    state.contents = parcel.contents === remaining[0].contents ? "" : parcel.contents;
+  }
   preparedLabel = currentLabel();
   renderHome(); fillLogPicker(); updateRecordAction();
 }
@@ -730,7 +836,11 @@ async function saveServerShipment(row){
 }
 // Compare the actual sender, destinations and contents that identify this parcel batch.
 function currentLabel(){
-  return JSON.stringify([activeSender(), recipients(), $("contents").value]);
+  return JSON.stringify([activeSender(), recipients(), $("contents").value, recipients().map(contentsFor)]);
+}
+/* The contents line printed for one recipient: their own if set, otherwise the shared one. */
+function contentsFor(a){
+  return (prState(a.id).contents || "").trim() || $("contents").value.trim();
 }
 function updateRecordAction(){
   const button = $("recordPrepared");
@@ -755,7 +865,13 @@ function invalidateChangedLabel(){
   say("Label changed. Preview it again before recording the parcel.");
 }
 $("contents").addEventListener("input", invalidateChangedLabel);
-$("lgTo").addEventListener("change", () => { autoFilledDestination = null; });
+$("lgTo").addEventListener("change", () => {
+  autoFilledDestination = null;
+  if(!recordingPrepared) return;
+  // Follow the chosen parcel's contents unless the field was edited by hand.
+  const parcel = preparedParcels.find(p => p.key === $("lgTo").value), field = $("lgContents");
+  if(parcel && (!field.value || preparedParcels.some(p => p.contents === field.value))) field.value = parcel.contents;
+});
 
 function rememberPreparedParcels(prefill = false){
   invalidateChangedLabel();
@@ -767,7 +883,7 @@ function rememberPreparedParcels(prefill = false){
       id:deviceId(),
       key: senders.includes(dest) ? "sender:" + dest.id : dest.id,
       name: dest.label || dest.name,
-      contents: $("contents").value
+      contents: contentsFor(dest)
     }));
     storePrepared(true);
   }
@@ -1193,3 +1309,15 @@ function renderJapanCosts(out, f, chosen){
 }
 for(const id of ["estL","estW","estH","jpHandover"]) $(id)?.addEventListener(id === "jpHandover" ? "change" : "input", renderCosts);
 
+/* ---------- label size and inside slip, remembered on this device ---------- */
+const OKEY = "tapal-label-options";
+try{
+  const saved = JSON.parse(localStorage.getItem(OKEY)) || {};
+  if(["one","two","four"].includes(saved.size)) $("size").value = saved.size;
+  if(typeof saved.inside === "boolean") $("optInside").checked = saved.inside;
+}catch(_){}
+function saveLabelOptions(){
+  try{ localStorage.setItem(OKEY, JSON.stringify({size:$("size").value, inside:$("optInside").checked})); }catch(_){}
+}
+$("size").addEventListener("change", saveLabelOptions);
+$("optInside").addEventListener("change", saveLabelOptions);

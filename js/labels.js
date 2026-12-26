@@ -36,7 +36,7 @@ function fromBlock(to){
   return addrLines(s, { name:true, phone:true, country:abroad }).join("\n") || "(no sender selected)";
 }
 function labelHTML(a, inside){
-  const contents = $("contents").value.trim();
+  const contents = contentsFor(a);
   const c = a.country || "India", from = activeSender();
   const abroad = c !== (from.country || "India");
   const L = addrLines(a, { country:abroad });

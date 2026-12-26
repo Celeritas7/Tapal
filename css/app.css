@@ -33,7 +33,7 @@
   @media (max-width:560px){.grid{grid-template-columns:1fr}}
 
   label.f{display:block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-soft);margin-bottom:4px}
-  input[type=text],input[type=tel],input[type=date],input[type=number],select,textarea{
+  input[type=text],input[type=search],input[type=tel],input[type=date],input[type=number],select,textarea{
     width:100%;padding:9px 10px;border:1px solid var(--rule);border-radius:4px;
     font-family:var(--sans);font-size:15px;background:var(--paper);color:var(--ink)}
   input:focus,select:focus,textarea:focus{outline:2px solid var(--post-blue);outline-offset:1px}
@@ -175,4 +175,11 @@
     .tab{min-height:44px}
     .mx{min-width:44px;min-height:44px}
   }
+
+  /* ---------- address search and per-recipient contents ---------- */
+  /* Styled elements such as .opt (display:flex) would otherwise ignore the hidden attribute. */
+  [hidden]{display:none !important}
+  #bookSearch,#toSearch{width:100%;margin:0 0 10px}
+  #recipientOptions label.rcontents{flex:1 1 220px;display:flex;gap:6px;align-items:center}
+  #recipientOptions label.rcontents input{flex:1;min-width:0}
 

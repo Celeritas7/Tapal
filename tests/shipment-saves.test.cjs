@@ -686,3 +686,97 @@ test("Japan sender sees Japan Post prices to India, the 2027 rise, and a JPY est
   assert.equal(app.element("lgCurrency").value,"JPY");
   assert.equal(app.element("lgCost").value,"3800");
 });
+
+test("address book lists recently sent recipients first and filters by search", async () => {
+  const app = await labelApp();
+  app.run(`shipments = [{id:"s1", address_id:"b", recipient:"Recipient B", booked_on:"2026-12-20"}]; render()`);
+  let list = app.element("list").markup;
+  assert.ok(list.indexOf("Recipient B") < list.indexOf("Recipient A"), "B was sent to, so it comes first");
+  assert.match(list,/Last sent 20 Dec 2026/);
+  assert.match(list,/data-copy="a"/);
+  assert.match(app.element("homeTo").markup,/value="b"[\s\S]*value="a"/);
+  app.element("bookSearch").value = "recipient a";
+  app.run("render()");
+  list = app.element("list").markup;
+  assert.match(list,/Recipient A/);
+  assert.doesNotMatch(list,/Recipient B/);
+  app.element("bookSearch").value = "nobody";
+  app.run("render()");
+  assert.match(app.element("list").markup,/No recipients match “nobody”/);
+});
+
+test("device shipments without an address link still count by recipient name", async () => {
+  const app = await labelApp();
+  app.run(`shipments = [{id:"s1", address_id:null, recipient:"recipient a", booked_on:"2026-11-02"}]`);
+  assert.deepEqual(Array.from(app.run("byRecent(addresses).map(a => a.id)")), ["a","b"]);
+  assert.equal(app.run('lastSent(addresses.find(a => a.id === "a"), lastSentMap())'), "2026-11-02");
+});
+
+test("the Home recipient search appears for long lists and keeps ticked recipients visible", async () => {
+  const app = await labelApp();
+  app.run(`for(let i = 0; i < 8; i++) addresses.push({id:"x" + i, name:"Extra " + i, city:i === 3 ? "Kochi" : "Pune"}); ui.a = {sel:true}; renderHome()`);
+  assert.equal(app.element("toSearch").hidden, false);
+  app.element("toSearch").value = "kochi";
+  app.run("renderHome()");
+  const markup = app.element("homeTo").markup;
+  assert.match(markup,/<label class="opt"><input[^>]*value="x3"/);
+  assert.match(markup,/<label class="opt" hidden><input[^>]*value="x4"/);
+  assert.match(markup,/<label class="opt"><input[^>]*value="a"[^>]*checked/);
+});
+
+test("each recipient can have its own contents line on the label and in History", async () => {
+  const app = await labelApp();
+  pick(app, "a", true); pick(app, "b", true);
+  app.element("contents").value = "Snacks";
+  assert.match(app.element("recipientOptions").markup,/class="rcontents"/);
+  app.element("recipientOptions").input({target:{value:"Books", classList:{contains:c => c === "rcontents"}, closest:() => ({dataset:{id:"b", own:"false"}})}});
+  assert.match(app.run('labelHTML(addresses.find(a => a.id === "b"), false)'),/class="contents">Books</);
+  assert.match(app.run('labelHTML(addresses.find(a => a.id === "a"), false)'),/class="contents">Snacks</);
+  app.run("rememberPreparedParcels()");
+  assert.deepEqual(Array.from(app.run("preparedParcels.map(p => p.contents)")), ["Snacks","Books"]);
+  app.element("recordPrepared").onclick();
+  app.element("lgTo").value = "b";
+  app.element("lgTo").change();
+  assert.equal(app.element("lgContents").value, "Books");
+  app.element("lgContents").value = "Books and a letter";
+  app.element("lgTo").value = "a";
+  app.element("lgTo").change();
+  assert.equal(app.element("lgContents").value, "Books and a letter", "hand edits are kept");
+});
+
+test("a single recipient has no separate contents box", async () => {
+  const app = await labelApp();
+  pick(app, "a", true);
+  assert.doesNotMatch(app.element("recipientOptions").markup,/rcontents/);
+});
+
+test("label size and the inside slip are remembered on this device", () => {
+  const localStorage = storage();
+  const first = openApp({localStorage});
+  first.element("size").value = "four";
+  first.element("optInside").checked = false;
+  first.element("size").change();
+  assert.deepEqual(JSON.parse(localStorage.getItem("tapal-label-options")), {size:"four", inside:false});
+  const second = openApp({localStorage});
+  assert.equal(second.element("size").value, "four");
+  assert.equal(second.element("optInside").checked, false);
+});
+
+test("returning to the tab reloads shared data, but never under unfinished work", async () => {
+  const app = openApp();
+  let loads = 0;
+  app.run(`document.visibilityState = "visible"; document.querySelector = () => null; document.body.classList.contains = () => false;
+    ensureSession = async () => true; lastLoad = 0;`);
+  app.env.loadAll = async (server, refresh) => { assert.equal(refresh, true); loads++; app.run("lastLoad = Date.now()"); };
+  app.element("shipmentEntry").open = true;
+  await app.run("refreshOnReturn()");
+  assert.equal(loads, 0, "an open shipment entry blocks the reload");
+  app.element("shipmentEntry").open = false;
+  await app.run("refreshOnReturn()");
+  assert.equal(loads, 1);
+  await app.run("refreshOnReturn()");
+  assert.equal(loads, 1, "a second return within 30 seconds doesn't reload again");
+  app.run("lastLoad = 0; online = false");
+  await app.run("refreshOnReturn()");
+  assert.equal(loads, 1, "device-only mode has nothing to reload");
+});
