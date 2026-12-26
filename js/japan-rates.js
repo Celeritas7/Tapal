@@ -317,4 +317,104 @@ function jpQuotes({from, to, dims, kg, dropOff}){
   return out;
 }
 
-if(typeof module !== "undefined") module.exports = {JP_RATES, jpQuotes, jpPrefKanji, jpYuPackFare, jpYamatoRow, jpSagawaRow};
+/* ---------- Japan → India (Japan Post international, 第2地帯 / zone 2) ----------
+   Zone 2 prices in yen, tax not applicable. Two tables: the rates in force now, and the
+   rates from 2027-02-01 (Japan time), when Japan Post's price rise starts. The estimate
+   picks the table for today's date in Japan, so it switches on its own.
+   Sources (read 2026-12-26):
+   - Current: https://www.post.japanpost.jp/send/oversea/charge/list-ems/zone2_en.html,
+     .../list-parcel/zone2_en.html, .../list-normal/zone2_en.html (small packets) and
+     https://www.post.japanpost.jp/service/send/oversea/list/delivery/airpacket.html
+     Zone 2 tables carry no 特別追加料金 (special surcharge) note.
+   - From 2027-02-01: https://www.post.japanpost.jp/service/send/oversea/information/fee_revision_2027/charges.pdf
+     (notice: .../fee_revision_2027/). The surcharge becomes 0 yen; EMS uses 1 kg steps.
+   - India limits: https://www.post.japanpost.jp/cgi-kokusai/country.php?cid=101
+     Parcels (air and surface) 20 kg, length 1.05 m, length + girth 2 m. EMS 30 kg, 1.5 m, 3 m.
+     Small packet and Air Packet 2 kg, L+W+H 90 cm, longest side 60 cm. Registration is not
+     offered for small packets to India; Air Packet includes 国際特定記録 tracking.
+     SAL (economy air) is suspended for every country, so it isn't listed. */
+const JP_INTL = {
+  switchOn:"2027-02-01",
+  countries:{ India:{zone:2, parcelMaxKg:20, emsMaxKg:30} },
+  /* Per-weight-step prices. `steps` are upper limits in kg; `yen` is the price for each. */
+  tables:{
+    current:{
+      ems:{
+        steps:[0.5,0.6,0.7,0.8,0.9,1,1.25,1.5,1.75,2,2.5,3,3.5,4,4.5,5,5.5,6,
+               7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30],
+        yen:[1900,2150,2400,2650,2900,3150,3500,3850,4200,4550,5150,5750,6350,6950,7550,8150,8750,9350,
+             10350,11350,12350,13350,14350,15350,16350,17350,18350,19350,20350,21350,22350,23350,
+             24350,25350,26350,27350,28350,29350,30350,31350,32350,33350]
+      },
+      airParcel:{ perKg:[2500,3700,4900,6100,7300,8500,9700,10900,12100,13300,13950,14600,15250,15900,16550,
+                         17200,17850,18500,19150,19800,20450,21100,21750,22400,23050,23700,24350,25000,25650,26300] },
+      surfaceParcel:{ perKg:[2100,2600,3100,3600,4100,4600,5100,5600,6100,6600,7000,7400,7800,8200,8600,
+                             9000,9400,9800,10200,10600,11000,11400,11800,12200,12600,13000,13400,13800,14200,14600] },
+      /* Small packet and Air Packet: first 100 g, then each further 100 g, up to 2 kg. */
+      smallPacket:{ first:380, per100g:120 },
+      airPacket:{ first:750, per100g:120 }
+    },
+    from2027:{
+      ems:{ perKg:[3800,5450,6900,8350,9800,11550,12850,14150,15450,16750,18600,19950,21300,22650,24000,
+                   25350,26700,28050,29400,30750,32100,33450,34800,36150,37500,38850,40200,41550,42900,44250] },
+      airParcel:{ perKg:[3420,4910,6210,7520,8820,10400,11570,12740,13910,15080,16740,17960,19170,20390,21600,
+                         22820,24030,25250,26460,27680,28890,30110,31320,32540,33750,34970,36180,37400,38610,39830] },
+      surfaceParcel:{ perKg:[2400,3150,3900,4650,5400,6150,6900,7650,8400,9150,9800,10450,11100,11750,12400,
+                             13050,13700,14350,15000,15650,16300,16950,17600,18250,18900,19550,20200,20850,21500,22150] },
+      smallPacket:{ first:680, per100g:150 },
+      airPacket:{ first:1070, per100g:150 }
+    }
+  }
+};
+
+/* Today's date in Japan as YYYY-MM-DD (the price change follows Japan time). */
+function jpTokyoDate(now = new Date()){
+  return new Date(now.getTime() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+}
+/* Price for one weight in kg, or null when over the table. Weights round up to the next step. */
+function jpIntlPrice(table, kg){
+  if(table.first != null){
+    const steps = Math.max(1, Math.ceil(Math.round(kg * 1000) / 100));
+    return steps > 20 ? null : table.first + (steps - 1) * table.per100g;
+  }
+  if(table.perKg){
+    const i = Math.max(1, Math.ceil(Math.round(kg * 1000) / 1000)) - 1;
+    return i < table.perKg.length ? table.perKg[i] : null;
+  }
+  const i = table.steps.findIndex(limit => Math.round(kg * 1000) <= Math.round(limit * 1000));
+  return i < 0 ? null : table.yen[i];
+}
+
+/* Every Japan Post option to a supported country for one parcel.
+   dims = [L, W, H] cm, kg = weight, date = YYYY-MM-DD in Japan (defaults to today).
+   Returns [{id, name, carrier, logService, price, next, fits, reason, note}] — `next` is the
+   price under the 2027 table while the current one is still in force, so the change can be shown.
+   Returns null when the country isn't covered. */
+function jpIntlQuotes({country, dims, kg, date = jpTokyoDate()}){
+  const c = JP_INTL.countries[country];
+  if(!c) return null;
+  const before = date < JP_INTL.switchOn;
+  const now = JP_INTL.tables[before ? "current" : "from2027"], later = JP_INTL.tables.from2027;
+  const d = jpSorted(dims), sum = d[0] + d[1] + d[2], lengthGirth = d[0] + 2 * (d[1] + d[2]);
+  const out = [];
+  const add = (id, name, logService, limit, note) => {
+    const o = {id, name, carrier:"Japan Post", logService, fits:!limit, reason:limit || "", note:note || ""};
+    if(!limit){
+      o.price = jpIntlPrice(now[id], kg);
+      if(before) o.next = jpIntlPrice(later[id], kg);
+    }
+    out.push(o);
+  };
+  const smallLimit = kg > 2 ? "over 2 kg" : sum > 90 ? "over 90 cm (L+W+H)" : d[0] > 60 ? "longest side over 60 cm" : "";
+  const parcelLimit = kg > c.parcelMaxKg ? "over " + c.parcelMaxKg + " kg" : d[0] > 105 ? "longest side over 105 cm" : lengthGirth > 200 ? "length + girth over 200 cm" : "";
+  const emsLimit = kg > c.emsMaxKg ? "over " + c.emsMaxKg + " kg" : d[0] > 150 ? "longest side over 150 cm" : lengthGirth > 300 ? "length + girth over 300 cm" : "";
+  add("ems", "EMS", "Japan Post EMS", emsLimit, "fastest, tracked");
+  add("airParcel", "国際小包 航空便", "Japan Post air parcel", parcelLimit, "tracked");
+  add("surfaceParcel", "国際小包 船便", "Japan Post surface parcel", parcelLimit, "by sea, 1–3 months");
+  add("airPacket", "国際エアパケット", "Japan Post Air Packet", smallLimit, "tracked; label printed online");
+  add("smallPacket", "小形包装物 航空便", "Japan Post small packet (air)", smallLimit, "no tracking to India");
+  return out;
+}
+
+if(typeof module !== "undefined") module.exports = {JP_RATES, jpQuotes, jpPrefKanji, jpYuPackFare, jpYamatoRow, jpSagawaRow,
+  JP_INTL, jpIntlQuotes, jpIntlPrice, jpTokyoDate};

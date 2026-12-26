@@ -118,3 +118,51 @@ test("small flat items show only when they fit", () => {
   assert.equal(byId(book,"letterPackLight"), undefined);
   assert.equal(byId(book,"letterPackPlus").price, 600);
 });
+
+const intl = args => run(`jpIntlQuotes(${JSON.stringify(args)})`);
+
+test("Japan → India prices match Japan Post's zone 2 tables before and after 1 Feb 2027", () => {
+  const price = (table, id, kg) => run(`jpIntlPrice(JP_INTL.tables.${table}.${id}, ${kg})`);
+  // Current tables (zone2_en pages and the Air Packet page)
+  assert.equal(price("current","ems",0.5), 1900);
+  assert.equal(price("current","ems",0.501), 2150);   // weight rounds up to the next step
+  assert.equal(price("current","ems",6.5), 10350);
+  assert.equal(price("current","ems",30), 33350);
+  assert.equal(price("current","airParcel",20), 19800);
+  assert.equal(price("current","surfaceParcel",10.2), 7000);
+  assert.equal(price("current","smallPacket",2), 2660);
+  assert.equal(price("current","airPacket",1.3), 2190);
+  // New tables (fee_revision_2027/charges.pdf)
+  assert.equal(price("from2027","ems",0.5), 3800);
+  assert.equal(price("from2027","ems",20), 30750);
+  assert.equal(price("from2027","airParcel",1), 3420);
+  assert.equal(price("from2027","surfaceParcel",20), 15650);
+  assert.equal(price("from2027","smallPacket",0.1), 680);
+  assert.equal(price("from2027","airPacket",2), 3920);
+});
+
+test("the India estimate switches tables on 1 Feb 2027 in Japan time", () => {
+  const box = {country:"India", dims:[30,20,10], kg:1};
+  const before = byId(intl({...box, date:"2027-01-31"}), "ems");
+  assert.equal(before.price, 3150);
+  assert.equal(before.next, 3800);
+  const after = byId(intl({...box, date:"2027-02-01"}), "ems");
+  assert.equal(after.price, 3800);
+  assert.equal(after.next, undefined);
+  assert.equal(run('jpTokyoDate(new Date("2027-01-31T14:59:59Z"))'), "2027-01-31");
+  assert.equal(run('jpTokyoDate(new Date("2027-01-31T15:00:00Z"))'), "2027-02-01");
+});
+
+test("India limits: parcels 20 kg, EMS 30 kg, small packets 2 kg and 90 cm", () => {
+  const heavy = intl({country:"India", dims:[50,40,30], kg:25, date:"2026-12-26"});
+  assert.equal(byId(heavy,"ems").fits, true);
+  assert.equal(byId(heavy,"airParcel").reason, "over 20 kg");
+  assert.equal(byId(heavy,"airPacket").reason, "over 2 kg");
+  const long = intl({country:"India", dims:[110,10,10], kg:3, date:"2026-12-26"});
+  assert.equal(byId(long,"airParcel").reason, "longest side over 105 cm");
+  assert.equal(byId(long,"ems").fits, true);
+  const wide = intl({country:"India", dims:[40,30,25], kg:1, date:"2026-12-26"});
+  assert.equal(byId(wide,"smallPacket").reason, "over 90 cm (L+W+H)");
+  assert.equal(byId(wide,"airParcel").price, 2500);
+  assert.equal(intl({country:"Nepal", dims:[10,10,10], kg:1}), null);
+});
