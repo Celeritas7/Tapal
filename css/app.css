@@ -94,6 +94,7 @@
   .pill{display:inline-block;font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--rule);white-space:nowrap}
   table.log td.best{font-weight:700;color:var(--ok)} table.log td.na{color:var(--ink-soft)}
   table.log .eta{font-family:var(--mono);font-size:11px;color:var(--ink-soft)}
+  table.log .eta.rise{color:var(--post-red)}
   .wrapx{overflow-x:auto}
 
   .bar{position:fixed;left:0;right:0;bottom:0;background:var(--paper);border-top:1px solid var(--rule);

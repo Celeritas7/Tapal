@@ -660,3 +660,29 @@ test("unused label slots are marked blank so they print no stripe", async () => 
   const html = app.env.buildSheets("four", ['<div class="label">A</div>']);
   assert.equal((html.match(/label blank/g) || []).length, 3);
 });
+
+test("Japan sender sees Japan Post prices to India, the 2027 rise, and a JPY estimate", async () => {
+  const app = await labelApp();
+  // No prefecture needed when every recipient is abroad.
+  app.run(`closeShipmentEntry(); senders[0].state = ""; activeSenderId = "j"; ui.a = {sel:true};
+    jpTokyoDate = () => "2027-01-20"; renderCosts()`);
+  app.element("estL").value = "30"; app.element("estW").value = "20"; app.element("estH").value = "10";
+  app.element("estWeight").value = "1";
+  app.run("renderCosts()");
+  let table = app.element("costOut").markup;
+  assert.match(table,/India · Japan Post/);
+  assert.match(table,/Japan Post EMS/);
+  assert.match(table,/¥3,150/);
+  assert.match(table,/¥3,800 from 1 Feb 2027/);
+  assert.match(table,/class="best">¥1,460/);        // small packet is cheapest at 1 kg
+  assert.doesNotMatch(table,/Yamato/);
+  app.run('jpTokyoDate = () => "2027-02-01"; renderCosts()');
+  table = app.element("costOut").markup;
+  assert.match(table,/¥3,800/);
+  assert.doesNotMatch(table,/from 1 Feb 2027/);
+  const ems = app.run('estimateOptions.findIndex(x => x.service === "Japan Post EMS")');
+  app.element("costOut").click({target:{dataset:{estimate:String(ems)}}});
+  assert.equal(app.element("lgService").value,"Japan Post EMS");
+  assert.equal(app.element("lgCurrency").value,"JPY");
+  assert.equal(app.element("lgCost").value,"3800");
+});
