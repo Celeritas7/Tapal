@@ -68,6 +68,7 @@
   <section class="card">
     <label class="f" for="homeFrom">From</label><select id="homeFrom"></select>
     <details><summary id="toSummary">To</summary>
+      <input type="search" id="toSearch" placeholder="Search name, town or PIN" aria-label="Search recipients" hidden>
       <div id="homeTo"></div>
       <div class="row"><button class="btn ghost small" id="selAll">Select address book</button><button class="btn ghost small" id="selNone">Clear selection</button></div>
     </details>
@@ -84,7 +85,8 @@
           <option value="one">Extra large — 1 per A4 page (Yamato 140 / 160, big cartons)</option>
         </select></div>
       <div><label class="f" for="contents">Contents line (optional)</label>
-        <input type="text" id="contents" placeholder="e.g. Toys — non-hazardous"></div>
+        <input type="text" id="contents" placeholder="e.g. Toys — non-hazardous" aria-describedby="contentsHint">
+        <p class="hint" id="contentsHint">Prints on the outside of each label and on the inside slip, so anyone handling the box can read it. With several recipients, each can have their own above.</p></div>
     </div>
     <div style="margin-top:12px">
       <div class="opt"><input type="checkbox" id="optFragile"><label for="optFragile">Mark <strong>every</strong> label <strong>FRAGILE — HANDLE WITH CARE</strong> — or tick Fragile on single addresses above</label></div>
@@ -122,7 +124,9 @@
   </div>
   <div id="tabBook" style="display:none" role="tabpanel" aria-labelledby="tab-book">
     <section class="card"><h2>My addresses</h2><div id="senderList"></div><button class="btn ghost" id="showSender">Add a sender</button></section>
-    <section class="card"><h2>Recipients</h2><div id="list"></div><button class="btn ghost" id="showAdd">Add an address</button>
+    <section class="card"><h2>Recipients</h2>
+      <input type="search" id="bookSearch" placeholder="Search name, town, PIN or phone" aria-label="Search recipients" hidden>
+      <div id="list"></div><button class="btn ghost" id="showAdd">Add an address</button>
       <button class="btn ghost" id="exportAddresses">Export active recipients as CSV</button>
       <label>Import recipients from Tapal CSV <input id="importAddresses" type="file" accept=".csv,text/csv"></label>
       <p id="bookStatus" role="status"></p>
